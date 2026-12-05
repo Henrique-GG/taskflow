@@ -53,3 +53,13 @@ revisados e aprovados pelo Henrique.
 | Pipeline de CD automatizado        | `.github/workflows/docker-publish.yml`                                         |
 | Gestão segura de segredos          | Secrets do repositório e environment `homologacao`                             |
 | Versionamento semântico e rollback | Tags `v0.2.0` e `v0.2.1`, `.github/workflows/rollback.yml`, `docs/rollback.md` |
+
+## Rastreabilidade das entregas da Fase 3 (A3)
+
+| Entrega esperada            | Onde está no repositório                                                 |
+| --------------------------- | ------------------------------------------------------------------------ |
+| Pipeline DevSecOps completo | `.github/workflows/security.yml` (CodeQL + Trivy)                        |
+| Stack de observabilidade    | `src/observability/`, `observability/`, serviços no `docker-compose.yml` |
+| Dashboard no Grafana        | `observability/grafana/dashboards/taskflow.json`                         |
+| Documentação técnica        | `README.md` (arquitetura e diagramas), `docs/analise-de-riscos.md`       |
+| Demonstração ao vivo        | `docs/roteiro-da-demo.md`                                                |
