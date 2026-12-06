@@ -71,6 +71,34 @@ valida que todo valor exposto é interpretável pelo Prometheus.
 **Lição:** vale separar "parece errado" de "está errado". O diagnóstico custou
 menos que a mudança desnecessária que ele quase provocou.
 
+### 4. Primeira execução da varredura de segurança
+
+**Quando:** 06/12/2026, no Pull Request da Fase 3.
+
+**Sintoma:** os dois jobs do Trivy falharam em sequência, por três causas
+diferentes, cada uma escondida atrás da anterior:
+
+1. A referência `trivy-action@0.28.0` estava sem o prefixo `v` das tags. O
+   GitHub resolve as actions antes de executar qualquer passo, então os jobs
+   morriam em dois segundos.
+2. Corrigido o nome, a `v0.33.1` não conseguia instalar o binário do Trivy.
+   As tags antigas da action tinham sido reescritas num ataque à cadeia de
+   suprimentos em março de 2026 (GHSA-69fq-xp46-6x23) e refeitas na
+   remediação.
+3. Com o Trivy rodando, a varredura da imagem encontrou 14 vulnerabilidades no
+   Alpine da imagem base e várias no `tar` usado pelo `npm` que vem embutido
+   nela. Nenhuma estava nas dependências da aplicação.
+
+**Correção:** a action passou a ser fixada pelo SHA do commit, que é imutável,
+e não mais pela tag. A imagem final aplica as atualizações do Alpine no build
+e remove `npm`, `npx`, `corepack` e `yarn`, que não têm função em produção.
+
+**Lição:** o pipeline de segurança também é código e também tem cadeia de
+suprimentos. Um scanner referenciado por tag mutável é exatamente o tipo de
+risco que ele deveria detectar. E "zero vulnerabilidades no `npm audit`" não
+diz nada sobre a imagem: o `package-lock` não enxerga o sistema operacional
+nem as ferramentas que vêm com a imagem base.
+
 ## Riscos conhecidos
 
 | Risco                                  | Impacto | Probabilidade   | Mitigação                                                                      |
