@@ -12,38 +12,62 @@ pipeline e infraestrutura.
 
 ## Stack
 
-| Camada    | Tecnologia                              |
-| --------- | --------------------------------------- |
-| Runtime   | Node.js 20+                             |
-| Linguagem | TypeScript (modo estrito)               |
-| API       | Express 4                               |
-| Validação | Zod                                     |
-| Banco     | PostgreSQL 16 (com fallback em memória) |
-| Testes    | Vitest + Supertest                      |
-| Qualidade | ESLint + Prettier                       |
-| CI/CD     | GitHub Actions                          |
-| Imagem    | Docker (multi-stage) + Docker Compose   |
-| Registry  | GitHub Container Registry (GHCR)        |
-| Interface | HTML, CSS e JavaScript sem build        |
+| Camada     | Tecnologia                              |
+| ---------- | --------------------------------------- |
+| Runtime    | Node.js 20+                             |
+| Linguagem  | TypeScript (modo estrito)               |
+| API        | Express 4                               |
+| Validação  | Zod                                     |
+| Banco      | PostgreSQL 16 (com fallback em memória) |
+| Testes     | Vitest + Supertest                      |
+| Qualidade  | ESLint + Prettier                       |
+| CI/CD      | GitHub Actions                          |
+| Imagem     | Docker (multi-stage) + Docker Compose   |
+| Registry   | GitHub Container Registry (GHCR)        |
+| Telemetria | prom-client + pino (logs estruturados)  |
+| Métricas   | Prometheus                              |
+| Dashboard  | Grafana                                 |
+| Segurança  | CodeQL (SAST) + Trivy                   |
+| Interface  | HTML, CSS e JavaScript sem build        |
 
 ## Arquitetura
 
-```
-Navegador (public/)
-        │  fetch /api
-        ▼
-  Rotas Express  ──►  TaskService  ──►  TaskRepository (porta)
-  valida entrada      regras de uso        │
-        │                                  ├── InMemoryTaskRepository
-        ▼                                  └── PostgresTaskRepository
-   Domínio puro                                        │
-   (src/domain)                                        ▼
-   sem I/O, 100% testável                        PostgreSQL
+### Aplicação
+
+```mermaid
+flowchart LR
+    N["Navegador<br/>(public/)"] -->|fetch /api| R["Rotas Express<br/><i>valida entrada</i>"]
+    R --> S["TaskService<br/><i>regras de uso</i>"]
+    S --> P{{"TaskRepository<br/>(porta)"}}
+    P --> M["InMemoryTaskRepository"]
+    P --> PG["PostgresTaskRepository"]
+    PG --> DB[("PostgreSQL")]
+    R -.-> D["Domínio puro<br/><i>src/domain, sem I/O</i>"]
+    S -.-> D
 ```
 
 A decisão central é o repositório ser uma **porta com duas implementações**. Isso
 permite rodar a suíte inteira sem banco (rápido, determinístico) e ainda assim
 validar o SQL de verdade no pipeline, onde o CI sobe um container de Postgres.
+
+### Stack em execução
+
+```mermaid
+flowchart TB
+    subgraph obs["Observabilidade"]
+        PROM["Prometheus<br/>:9090"]
+        GRAF["Grafana<br/>:3001"]
+    end
+    USR(["Usuário"]) --> API["API TaskFlow<br/>:3000"]
+    API --> DB[("PostgreSQL<br/>:5432")]
+    API -->|"expõe /metrics"| PROM
+    PROM -->|"consulta"| GRAF
+    API -->|"logs JSON<br/>(stdout)"| LOG[/"docker compose logs"/]
+```
+
+O Prometheus raspa `/metrics` a cada 15 segundos; o Grafana consulta o
+Prometheus. Os dois sobem já configurados — o datasource e o dashboard são
+provisionados por arquivo, não pela interface.
 
 ## Rodando localmente
 
@@ -57,8 +81,27 @@ cd taskflow
 docker compose up --build
 ```
 
-Abra `http://localhost:3000`. O Compose espera o banco ficar saudável
-(`pg_isready`) antes de subir a aplicação, e as migrations rodam sozinhas.
+Sobem quatro serviços:
+
+| Serviço    | Endereço              | O que é                        |
+| ---------- | --------------------- | ------------------------------ |
+| Aplicação  | http://localhost:3000 | API e interface web            |
+| Grafana    | http://localhost:3001 | Dashboard (abre sem login)     |
+| Prometheus | http://localhost:9090 | Coleta e consulta das métricas |
+| PostgreSQL | localhost:5432        | Banco de dados                 |
+
+O Compose espera o banco ficar saudável (`pg_isready`) antes de subir a
+aplicação, e as migrations rodam sozinhas.
+
+Para o dashboard ter o que exibir, gere tráfego:
+
+```bash
+node scripts/gerar-trafego.mjs --rps 8
+```
+
+O gerador mistura requisições bem-sucedidas com erros de propósito — um
+dashboard só com respostas 200 não mostra se o painel de taxa de erros
+funciona.
 
 Para usar credenciais próprias, crie um `.env` a partir do `.env.example`. Os
 valores padrão são de desenvolvimento e não são credenciais reais.
@@ -134,6 +177,7 @@ tests/unit/task.service.test.ts         casos de uso com repositório em memóri
 tests/unit/config.test.ts               carregamento de configuração
 tests/integration/tasks.api.test.ts     API HTTP ponta a ponta (Supertest)
 tests/integration/postgres.repository.test.ts   SQL real (roda quando há DATABASE_URL)
+tests/integration/observabilidade.test.ts       métricas, rotulagem de rotas e formato do /metrics
 ```
 
 O relógio e o gerador de ids são injetados no `TaskService`, então nada depende
@@ -205,12 +249,111 @@ Como não há build nem testes no caminho, o rollback leva cerca de 13 segundos.
 O procedimento e o post-mortem de um incidente real de deploy estão em
 [`docs/rollback.md`](docs/rollback.md).
 
+## Observabilidade
+
+A aplicação é instrumentada em dois canais: **métricas** para responder "como
+está o sistema agora" e **logs estruturados** para responder "o que aconteceu
+nesta requisição".
+
+### Métricas
+
+Expostas em `/metrics`, no formato que o Prometheus raspa.
+
+| Métrica                         | Tipo      | Indicador                     |
+| ------------------------------- | --------- | ----------------------------- |
+| `http_requests_total`           | counter   | Tráfego e taxa de erros       |
+| `http_request_duration_seconds` | histogram | Latência (p50/p95/p99)        |
+| `http_requests_in_flight`       | gauge     | Carga instantânea             |
+| `process_*`, `nodejs_*`         | vários    | Consumo de recursos           |
+| `taskflow_tarefas`              | gauge     | Domínio: tarefas por situação |
+
+Dois cuidados valem destaque:
+
+**As rotas são normalizadas.** `/api/tasks/abc` e `/api/tasks/def` são
+registradas como `/api/tasks/:id`. Sem isso, cada id viraria uma série temporal
+própria e o Prometheus degradaria em poucas horas.
+
+**O `/metrics` não se contabiliza.** O Prometheus raspa esse caminho a cada 15
+segundos; incluí-lo no tráfego inflaria os números com a própria coleta.
+
+### Logs
+
+JSON estruturado via `pino`, um registro por requisição com método, rota,
+status e duração. JSON é pesquisável: dá para filtrar por status ou tempo de
+resposta sem expressão regular. Cabeçalhos de autorização e a string de conexão
+do banco são removidos antes de escrever.
+
+```bash
+docker compose logs -f api
+```
+
+### Dashboard
+
+Nove painéis cobrindo os quatro indicadores exigidos, em
+`observability/grafana/dashboards/taskflow.json`.
+
+O dashboard é **provisionado por arquivo**, não criado na interface. Dashboard
+feito na tela se perde quando o container é recriado; dashboard versionado é
+infraestrutura como código e sobe igual em qualquer máquina.
+
+## Segurança (DevSecOps)
+
+`.github/workflows/security.yml` roda a cada push, a cada Pull Request e
+semanalmente — vulnerabilidade nova é publicada sem que o código mude, então
+sem varredura periódica o projeto só descobriria no commit seguinte.
+
+```mermaid
+flowchart LR
+    C["Código"] --> SAST["CodeQL<br/><i>padrões inseguros<br/>no código</i>"]
+    C --> DEP["Trivy fs<br/><i>dependências<br/>e segredos</i>"]
+    C --> IMG["Trivy image<br/><i>pacotes do<br/>sistema base</i>"]
+    SAST --> SEC[("Aba Security<br/>do GitHub")]
+    DEP --> SEC
+    IMG --> SEC
+```
+
+As três frentes são complementares: o CodeQL analisa o código que escrevemos, o
+Trivy em modo `fs` varre o que o `package-lock` declara, e o Trivy em modo
+`image` encontra o que vive no sistema operacional da imagem — uma falha no
+Alpine não aparece no `package-lock`, mas chega em produção do mesmo jeito.
+
+Os resultados são publicados como SARIF na aba **Security** do repositório. O
+pipeline reprova em severidade alta ou crítica **com correção disponível**;
+vulnerabilidade sem patch publicado não trava a entrega, porque não há o que
+atualizar — ela segue visível no relatório.
+
+O `npm audit` continua rodando no pipeline de CI como primeira linha.
+
+## O pipeline, de ponta a ponta
+
+```mermaid
+flowchart TB
+    DEV(["git push"]) --> PR{"Pull Request"}
+    PR --> QUAL["Qualidade<br/><i>prettier · eslint · tsc</i>"]
+    PR --> TEST["Testes<br/><i>57 testes + Postgres</i>"]
+    PR --> AUD["Auditoria<br/><i>npm audit</i>"]
+    PR --> SEG["Segurança<br/><i>CodeQL · Trivy</i>"]
+    PR --> MSG["Commits<br/><i>Conventional</i>"]
+    QUAL --> BUILD["Build"]
+    TEST --> BUILD
+    BUILD --> REV{"Revisão<br/>aprovada?"}
+    REV -->|sim| MAIN["main"]
+    MAIN --> TAG["tag v*.*.*"]
+    TAG --> PUB["Publica no GHCR<br/><i>0.2.0 · 0.2 · latest</i>"]
+    PUB --> HOM["Deploy em homologação<br/><i>health check</i>"]
+    HOM -.->|"falhou"| RB["Rollback<br/><i>versão anterior</i>"]
+```
+
+Cinco checks são obrigatórios para o merge. O rollback é acionado manualmente
+em **Actions → Rollback**, informando a versão de destino.
+
 ## Convenções do repositório
 
 - [Estratégia de ramificação (trunk-based)](docs/estrategia-de-branches.md)
 - [Proteção da branch `main`](docs/protecao-de-branch.md)
 - [Papéis e organização](docs/papeis-e-organizacao.md)
 - [Guia de contribuição](CONTRIBUTING.md)
+- [Análise de riscos e post-mortem](docs/analise-de-riscos.md)
 
 ## Roadmap da disciplina
 
@@ -219,8 +362,9 @@ O procedimento e o post-mortem de um incidente real de deploy estão em
 - **A2 — Fase 2 (IaC e CD):** Dockerfile multi-stage, orquestração via Compose,
   publicação de imagem no GHCR, gestão de segredos, versionamento semântico e
   rollback automatizado. ✅
-- **A3 — Fase 3 (DevSecOps e observabilidade):** SAST com Trivy/SonarQube,
-  instrumentação de logs e métricas, dashboard no Grafana e demo ao vivo.
+- **A3 — Fase 3 (DevSecOps e observabilidade):** SAST com CodeQL, varredura de
+  dependências e imagem com Trivy, instrumentação de logs e métricas, dashboard
+  no Grafana e análise de riscos. ✅
 
 ## Autoria
 

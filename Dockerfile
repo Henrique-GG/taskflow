@@ -20,8 +20,19 @@ FROM node:20-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
+# Aplica as correcoes de seguranca do Alpine publicadas depois que a
+# imagem base foi gerada. Sem isso, a imagem herda falhas ja corrigidas.
+RUN apk upgrade --no-cache
+
 COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+# Depois de instalar as dependencias, remove os gerenciadores de pacote:
+# a aplicacao roda so com o node. O npm embutido na imagem base traz
+# dependencias proprias (como o tar) que acumulam vulnerabilidades e nao
+# tem nenhuma funcao em producao.
+RUN npm ci --omit=dev && npm cache clean --force \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+     /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 
 # dist/ ja contem as migrations (.sql), copiadas pelo scripts/copy-assets.mjs
 COPY --from=builder /app/dist ./dist

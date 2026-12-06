@@ -1,0 +1,122 @@
+# Pipeline de seguranca (DevSecOps).
+#
+# Tres frentes complementares:
+#   1. CodeQL analisa o codigo-fonte em busca de padroes inseguros (SAST).
+#   2. Trivy varre as dependencias declaradas no package-lock.
+#   3. Trivy varre a imagem construida, incluindo os pacotes do sistema base.
+#
+# A terceira existe porque as duas primeiras nao enxergam o sistema
+# operacional da imagem: uma vulnerabilidade no Alpine nao aparece no
+# package-lock, mas chega em producao do mesmo jeito.
+name: Seguranca
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Vulnerabilidade nova e publicada sem que o codigo mude. Sem varredura
+    # periodica, o projeto so descobriria no proximo commit.
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+  security-events: write
+
+# A trivy-action e fixada por commit, nao por tag: em marco de 2026 as tags
+# da action foram reescritas num ataque a cadeia de suprimentos
+# (GHSA-69fq-xp46-6x23). Tag e mutavel; commit nao.
+jobs:
+  sast:
+    name: SAST do codigo (CodeQL)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inicializar o CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          queries: security-and-quality
+
+      - name: Analisar
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:javascript-typescript
+
+  dependencias:
+    name: Vulnerabilidades nas dependencias
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Varrer o projeto com o Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          format: sarif
+          output: trivy-dependencias.sarif
+          severity: CRITICAL,HIGH,MEDIUM
+
+      - name: Publicar o resultado na aba Security
+        if: always() && hashFiles('trivy-dependencias.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-dependencias.sarif
+          category: trivy-dependencias
+
+      # A publicacao acima e informativa; este passo e o que reprova o
+      # Pull Request quando ha algo grave.
+      - name: Reprovar em vulnerabilidade alta ou critica
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+          ignore-unfixed: true
+          skip-setup-trivy: true
+
+  imagem:
+    name: Vulnerabilidades na imagem
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Construir a imagem localmente
+        # Sem push: a imagem so precisa existir no runner para ser varrida.
+        run: docker build -t taskflow:scan .
+
+      - name: Varrer a imagem com o Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: taskflow:scan
+          format: sarif
+          output: trivy-imagem.sarif
+          severity: CRITICAL,HIGH,MEDIUM
+
+      - name: Publicar o resultado na aba Security
+        if: always() && hashFiles('trivy-imagem.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-imagem.sarif
+          category: trivy-imagem
+
+      - name: Reprovar em vulnerabilidade alta ou critica
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: taskflow:scan
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+          skip-setup-trivy: true
+          # Vulnerabilidade sem correcao publicada nao deve travar a entrega:
+          # nao ha o que atualizar. Ela continua visivel na aba Security.
+          ignore-unfixed: true

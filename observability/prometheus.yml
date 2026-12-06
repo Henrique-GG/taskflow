@@ -1,0 +1,21 @@
+# Configuracao de coleta do Prometheus.
+# A aplicacao expoe /metrics e o Prometheus raspa esse caminho.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    ambiente: local
+
+scrape_configs:
+  - job_name: taskflow
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['api:3000']
+        labels:
+          servico: taskflow-api
+
+  # O proprio Prometheus tambem e monitorado: se a coleta parar, da para
+  # distinguir "a aplicacao caiu" de "o Prometheus caiu".
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
