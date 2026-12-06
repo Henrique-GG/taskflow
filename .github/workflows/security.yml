@@ -24,6 +24,9 @@ permissions:
   contents: read
   security-events: write
 
+# A trivy-action e fixada por commit, nao por tag: em marco de 2026 as tags
+# da action foram reescritas num ataque a cadeia de suprimentos
+# (GHSA-69fq-xp46-6x23). Tag e mutavel; commit nao.
 jobs:
   sast:
     name: SAST do codigo (CodeQL)
@@ -49,7 +52,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Varrer o projeto com o Trivy
-        uses: aquasecurity/trivy-action@v0.33.1
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -68,7 +71,7 @@ jobs:
       # A publicacao acima e informativa; este passo e o que reprova o
       # Pull Request quando ha algo grave.
       - name: Reprovar em vulnerabilidade alta ou critica
-        uses: aquasecurity/trivy-action@v0.33.1
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -77,6 +80,7 @@ jobs:
           severity: CRITICAL,HIGH
           exit-code: '1'
           ignore-unfixed: true
+          skip-setup-trivy: true
 
   imagem:
     name: Vulnerabilidades na imagem
@@ -89,7 +93,7 @@ jobs:
         run: docker build -t taskflow:scan .
 
       - name: Varrer a imagem com o Trivy
-        uses: aquasecurity/trivy-action@v0.33.1
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
           image-ref: taskflow:scan
@@ -105,13 +109,14 @@ jobs:
           category: trivy-imagem
 
       - name: Reprovar em vulnerabilidade alta ou critica
-        uses: aquasecurity/trivy-action@v0.33.1
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
           image-ref: taskflow:scan
           format: table
           severity: CRITICAL,HIGH
           exit-code: '1'
+          skip-setup-trivy: true
           # Vulnerabilidade sem correcao publicada nao deve travar a entrega:
           # nao ha o que atualizar. Ela continua visivel na aba Security.
           ignore-unfixed: true
