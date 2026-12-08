@@ -296,6 +296,20 @@ O dashboard é **provisionado por arquivo**, não criado na interface. Dashboard
 feito na tela se perde quando o container é recriado; dashboard versionado é
 infraestrutura como código e sobe igual em qualquer máquina.
 
+### Alertas
+
+O Prometheus avalia três regras de alerta, visíveis em
+[http://localhost:9090/alerts](http://localhost:9090/alerts):
+
+- **ApiForaDoAr**: detecta quando a API deixa de responder à coleta (`up == 0`)
+  e dispara após 1 minuto contínuo. Severidade crítica.
+- **TaxaDeErroAlta**: detecta quando mais de 5% das requisições são respostas
+  5xx, calculadas sobre uma janela de 5 minutos, e dispara se a condição durar
+  5 minutos. Severidade de aviso.
+- **LatenciaAlta**: detecta quando a latência p95 passa de 1 segundo,
+  calculada sobre uma janela de 5 minutos, e dispara se a condição durar
+  5 minutos. Severidade de aviso.
+
 ## Segurança (DevSecOps)
 
 `.github/workflows/security.yml` roda a cada push, a cada Pull Request e

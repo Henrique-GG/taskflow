@@ -6,6 +6,9 @@ global:
   external_labels:
     ambiente: local
 
+rule_files:
+  - /etc/prometheus/alertas.yml
+
 scrape_configs:
   - job_name: taskflow
     metrics_path: /metrics
