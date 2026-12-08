@@ -3,6 +3,9 @@
 ![Dashboard do Grafana](01-grafana-dashboard.png)
 Painéis com tráfego, erros, latência e recursos após gerar carga com o script.
 
+![Dashboard do Grafana, parte inferior](01.1-grafana-dashboard.png)
+Respostas por código de status, consumo de recursos e tarefas por situação.
+
 ## Targets do Prometheus
 
 ![Targets do Prometheus](02-prometheus-targets.png)
