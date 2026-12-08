@@ -1,0 +1,30 @@
+groups:
+  - name: taskflow
+    rules:
+      - alert: ApiForaDoAr
+        expr: up{job="taskflow"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: A API do TaskFlow nao responde a coleta ha 1 minuto
+
+      - alert: TaxaDeErroAlta
+        expr: |
+          sum(rate(http_requests_total{status_code=~"5.."}[5m]))
+          / clamp_min(sum(rate(http_requests_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Mais de 5% das requisicoes terminam em erro 5xx
+
+      - alert: LatenciaAlta
+        expr: |
+          histogram_quantile(0.95,
+          sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: A latencia p95 da API passou de 1 segundo

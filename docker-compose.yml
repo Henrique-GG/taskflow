@@ -53,6 +53,7 @@ services:
       - '9090:9090'
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alertas.yml:/etc/prometheus/alertas.yml:ro
       - taskflow-prometheus-data:/prometheus
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
